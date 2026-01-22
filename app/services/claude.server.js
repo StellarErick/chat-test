@@ -5,6 +5,7 @@
 import { Anthropic } from "@anthropic-ai/sdk";
 import AppConfig from "./config.server";
 import systemPrompts from "../prompts/prompts.json";
+import { appendModelUsageLog } from "./logs.server";
 
 /**
  * Creates a Claude service instance
@@ -30,7 +31,8 @@ export function createClaudeService(apiKey = process.env.CLAUDE_API_KEY) {
   const streamConversation = async ({
     messages,
     promptType = AppConfig.api.defaultPromptType,
-    tools
+    tools,
+    conversationId
   }, streamHandlers) => {
     // Get system prompt from configuration or use default
     const systemInstruction = getSystemPrompt(promptType);
@@ -59,6 +61,18 @@ export function createClaudeService(apiKey = process.env.CLAUDE_API_KEY) {
 
     // Wait for final message
     const finalMessage = await stream.finalMessage();
+
+    // Log model + token usage (if returned by Anthropic)
+    try {
+      await appendModelUsageLog({
+        conversationId,
+        model: AppConfig.api.defaultModel,
+        usage: finalMessage?.usage,
+      });
+    } catch (e) {
+      // Never break the chat flow due to logging issues
+      console.warn("Failed to write model usage log:", e?.message || e);
+    }
 
     // Process tool use requests
     if (streamHandlers.onToolUse && finalMessage.content) {

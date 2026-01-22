@@ -184,7 +184,8 @@ async function handleChatSession({
         {
           messages: conversationHistory,
           promptType,
-          tools: mcpClient.tools
+          tools: mcpClient.tools,
+          conversationId
         },
         {
           // Handle text chunks
