@@ -4,7 +4,7 @@
  * This module handles the chat interface for the Shopify AI Chat application.
  * It manages the UI interactions, API communication, and message rendering.
  */
-(function() {
+(function () {
   'use strict';
 
   /**
@@ -22,7 +22,7 @@
        * Initialize UI elements and event listeners
        * @param {HTMLElement} container - The main container element
        */
-      init: function(container) {
+      init: function (container) {
         if (!container) return;
 
         // Cache DOM elements
@@ -51,7 +51,7 @@
       /**
        * Set up all event listeners for UI interactions
        */
-      setupEventListeners: function() {
+      setupEventListeners: function () {
         const { chatBubble, closeButton, chatInput, sendButton, messagesContainer } = this.elements;
 
         // Toggle chat window visibility
@@ -89,7 +89,7 @@
         window.addEventListener('resize', () => this.scrollToBottom());
 
         // Add global click handler for auth links
-        document.addEventListener('click', function(event) {
+        document.addEventListener('click', function (event) {
           if (event.target && event.target.classList.contains('shop-auth-trigger')) {
             event.preventDefault();
             if (window.shopAuthUrl) {
@@ -102,7 +102,7 @@
       /**
        * Setup mobile-specific viewport adjustments
        */
-      setupMobileViewport: function() {
+      setupMobileViewport: function () {
         const setViewportHeight = () => {
           document.documentElement.style.setProperty('--viewport-height', `${window.innerHeight}px`);
         };
@@ -113,7 +113,7 @@
       /**
        * Toggle chat window visibility
        */
-      toggleChatWindow: function() {
+      toggleChatWindow: function () {
         const { chatWindow, chatInput } = this.elements;
 
         chatWindow.classList.toggle('active');
@@ -137,7 +137,7 @@
       /**
        * Close chat window
        */
-      closeChatWindow: function() {
+      closeChatWindow: function () {
         const { chatWindow, chatInput } = this.elements;
 
         chatWindow.classList.remove('active');
@@ -152,7 +152,7 @@
       /**
        * Scroll messages container to bottom
        */
-      scrollToBottom: function() {
+      scrollToBottom: function () {
         const { messagesContainer } = this.elements;
         setTimeout(() => {
           messagesContainer.scrollTop = messagesContainer.scrollHeight;
@@ -162,7 +162,7 @@
       /**
        * Show typing indicator in the chat
        */
-      showTypingIndicator: function() {
+      showTypingIndicator: function () {
         const { messagesContainer } = this.elements;
 
         const typingIndicator = document.createElement('div');
@@ -175,7 +175,7 @@
       /**
        * Remove typing indicator from the chat
        */
-      removeTypingIndicator: function() {
+      removeTypingIndicator: function () {
         const { messagesContainer } = this.elements;
 
         const typingIndicator = messagesContainer.querySelector('.shop-ai-typing-indicator');
@@ -188,7 +188,7 @@
        * Display product results in the chat
        * @param {Array} products - Array of product data objects
        */
-      displayProductResults: function(products) {
+      displayProductResults: function (products) {
         const { messagesContainer } = this.elements;
 
         // Create a wrapper for the product section
@@ -232,7 +232,7 @@
        * @param {HTMLInputElement} chatInput - The input element
        * @param {HTMLElement} messagesContainer - The messages container
        */
-      send: async function(chatInput, messagesContainer) {
+      send: async function (chatInput, messagesContainer) {
         const userMessage = chatInput.value.trim();
         const conversationId = sessionStorage.getItem('shopAiConversationId');
 
@@ -261,7 +261,7 @@
        * @param {HTMLElement} messagesContainer - The messages container
        * @returns {HTMLElement} The created message element
        */
-      add: function(text, sender, messagesContainer) {
+      add: function (text, sender, messagesContainer) {
         const messageElement = document.createElement('div');
         messageElement.classList.add('shop-ai-message', sender);
 
@@ -283,7 +283,7 @@
        * @param {string} toolMessage - Tool use message content
        * @param {HTMLElement} messagesContainer - The messages container
        */
-      addToolUse: function(toolMessage, messagesContainer) {
+      addToolUse: function (toolMessage, messagesContainer) {
         // Parse the tool message to extract tool name and arguments
         const match = toolMessage.match(/Calling tool: (\w+) with arguments: (.+)/);
         if (!match) {
@@ -332,7 +332,7 @@
         }
 
         // Add click handler to toggle arguments visibility
-        headerElement.addEventListener('click', function() {
+        headerElement.addEventListener('click', function () {
           const isExpanded = argsElement.classList.contains('expanded');
           if (isExpanded) {
             argsElement.classList.remove('expanded');
@@ -360,7 +360,7 @@
        * Format message content with markdown and links
        * @param {HTMLElement} element - The element to format
        */
-      formatMessageContent: function(element) {
+      formatMessageContent: function (element) {
         if (!element || !element.dataset.rawText) return;
 
         const rawText = element.dataset.rawText;
@@ -373,7 +373,7 @@
         processedText = processedText.replace(markdownLinkRegex, (match, text, url) => {
           // Check if it's an auth URL
           if (url.includes('shopify.com/authentication') &&
-             (url.includes('oauth/authorize') || url.includes('authentication'))) {
+            (url.includes('oauth/authorize') || url.includes('authentication'))) {
             // Store the auth URL in a global variable for later use - this avoids issues with onclick handlers
             window.shopAuthUrl = url;
             // Just return normal link that will be handled by the document click handler
@@ -400,7 +400,7 @@
        * @param {string} text - Markdown text to convert
        * @returns {string} HTML content
        */
-      convertMarkdownToHtml: function(text) {
+      convertMarkdownToHtml: function (text) {
         text = text.replace(/(\*\*|__)(.*?)\1/g, '<strong>$2</strong>');
         const lines = text.split('\n');
         let currentList = null;
@@ -470,7 +470,7 @@
        * @param {string} conversationId - Conversation ID for context
        * @param {HTMLElement} messagesContainer - The messages container
        */
-      streamResponse: async function(userMessage, conversationId, messagesContainer) {
+      streamResponse: async function (userMessage, conversationId, messagesContainer) {
         let currentMessageElement = null;
 
         try {
@@ -543,7 +543,7 @@
        * @param {string} userMessage - The original user message
        * @param {Function} updateCurrentElement - Callback to update the current element reference
        */
-      handleStreamEvent: function(data, currentMessageElement, messagesContainer, userMessage, updateCurrentElement) {
+      handleStreamEvent: function (data, currentMessageElement, messagesContainer, userMessage, updateCurrentElement) {
         switch (data.type) {
           case 'id':
             if (data.conversation_id) {
@@ -621,7 +621,7 @@
        * @param {string} conversationId - Conversation ID
        * @param {HTMLElement} messagesContainer - The messages container
        */
-      fetchChatHistory: async function(conversationId, messagesContainer) {
+      fetchChatHistory: async function (conversationId, messagesContainer) {
         try {
           // Show a loading message
           const loadingMessage = document.createElement('div');
@@ -703,7 +703,7 @@
        * Opens an authentication popup window
        * @param {string|HTMLElement} authUrlOrElement - The auth URL or link element that was clicked
        */
-      openAuthPopup: function(authUrlOrElement) {
+      openAuthPopup: function (authUrlOrElement) {
         let authUrl;
         if (typeof authUrlOrElement === 'string') {
           // If a string URL was passed directly
@@ -755,7 +755,7 @@
        * @param {string} conversationId - Conversation ID
        * @param {HTMLElement} messagesContainer - The messages container
        */
-      startTokenPolling: function(conversationId, messagesContainer) {
+      startTokenPolling: function (conversationId, messagesContainer) {
         if (!conversationId) return;
 
         console.log('Starting token polling for conversation:', conversationId);
@@ -828,7 +828,7 @@
        * @param {Object} product - Product data
        * @returns {HTMLElement} Product card element
        */
-      createCard: function(product) {
+      createCard: function (product) {
         const card = document.createElement('div');
         card.classList.add('shop-ai-product-card');
 
@@ -840,7 +840,7 @@
         const image = document.createElement('img');
         image.src = product.image_url || 'https://cdn.shopify.com/s/files/1/0533/2089/files/placeholder-images-image_large.png';
         image.alt = product.title;
-        image.onerror = function() {
+        image.onerror = function () {
           // If image fails to load, use a fallback placeholder
           this.src = 'https://cdn.shopify.com/s/files/1/0533/2089/files/placeholder-images-image_large.png';
         };
@@ -881,7 +881,7 @@
         button.dataset.productId = product.id;
 
         // Add click handler for the button
-        button.addEventListener('click', function() {
+        button.addEventListener('click', function () {
           // Send message to add this product to cart
           const input = document.querySelector('.shop-ai-chat-input input');
           if (input) {
@@ -904,7 +904,7 @@
     /**
      * Initialize the chat application
      */
-    init: function() {
+    init: function () {
       // Initialize UI
       const container = document.querySelector('.shop-ai-chat-container');
       if (!container) return;
@@ -926,7 +926,7 @@
   };
 
   // Initialize the application when DOM is ready
-  document.addEventListener('DOMContentLoaded', function() {
+  document.addEventListener('DOMContentLoaded', function () {
     ShopAIChat.init();
   });
 })();
