@@ -12,6 +12,7 @@ primary_region = 'fra'
   PORT = '3000'
   SCOPES = 'customer_read_customers,customer_read_orders,customer_read_store_credit_account_transactions,customer_read_store_credit_accounts,unauthenticated_read_product_listings'
   SHOPIFY_API_KEY = 'cd0dfe50008f28085f1e08901411aa03'
+  HOST='0.0.0.0'
   SHOPIFY_APP_URL = 'https://chat-test-winter-log-808.fly.dev'
 
 [processes]

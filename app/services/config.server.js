@@ -6,7 +6,7 @@
 export const AppConfig = {
   // API Configuration
   api: {
-    defaultModel: 'claude-3-haiku-20240307',
+    defaultModel: 'claude-sonnet-4-20250514',
     maxTokens: 2000,
     defaultPromptType: 'standardAssistant',
   },
