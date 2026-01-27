@@ -16,6 +16,10 @@ import { createToolService } from "../services/tool.server";
 export async function loader({ request }) {
   // Handle OPTIONS requests (CORS preflight)
   if (request.method === "OPTIONS") {
+    console.log("[chat] preflight", {
+      path: new URL(request.url).pathname,
+      origin: request.headers.get("Origin") || null,
+    });
     return new Response(null, {
       status: 204,
       headers: getCorsHeaders(request)
@@ -80,6 +84,14 @@ async function handleChatRequest(request) {
     const conversationId = body.conversation_id || Date.now().toString();
     const promptType = body.prompt_type || AppConfig.api.defaultPromptType;
 
+    console.log("[chat] request", {
+      conversationId,
+      promptType,
+      origin: request.headers.get("Origin") || null,
+      shopId: request.headers.get("X-Shopify-Shop-Id") || null,
+      accept: request.headers.get("Accept") || null,
+    });
+
     // Create a stream for the response
     const responseStream = createSseStream(async (stream) => {
       await handleChatSession({
@@ -127,6 +139,13 @@ async function handleChatSession({
   const shopId = request.headers.get("X-Shopify-Shop-Id");
   const shopDomain = request.headers.get("Origin");
   const { mcpApiUrl } = await getCustomerAccountUrls(shopDomain, conversationId);
+
+  console.log("[chat] mcp.init", {
+    conversationId,
+    shopId,
+    shopDomain,
+    customerMcpEndpoint: mcpApiUrl?.mcpApiUrl || mcpApiUrl || null,
+  });
 
   const mcpClient = new MCPClient(
     shopDomain,
@@ -294,10 +313,14 @@ async function getCustomerAccountUrls(shopDomain, conversationId) {
     const existingUrls = await getCustomerAccountUrlsFromDb(conversationId);
 
     // If URL exists, return early with the MCP API URL
-    if (existingUrls) return existingUrls;
+    if (existingUrls) {
+      console.log("[customer-auth] account_urls.cache_hit", { conversationId });
+      return existingUrls;
+    }
 
     // If not, query for it from the Shopify API
     const { hostname } = new URL(shopDomain);
+    console.log("[customer-auth] account_urls.fetch", { conversationId, shopDomain, hostname });
 
     const urls = await Promise.all([
       fetch(`https://${hostname}/.well-known/customer-account-api`).then(res => res.json()),
@@ -316,12 +339,24 @@ async function getCustomerAccountUrls(shopDomain, conversationId) {
         tokenUrl: openidResponse.token_endpoint,
       });
 
+      console.log("[customer-auth] account_urls.store.ok", {
+        conversationId,
+        hasMcpApiUrl: Boolean(mcpResponse.mcp_api),
+        hasAuthorizationUrl: Boolean(openidResponse.authorization_endpoint),
+        hasTokenUrl: Boolean(openidResponse.token_endpoint),
+      });
+
       return response;
     });
 
     return urls;
   } catch (error) {
     console.error("Error getting customer MCP API URL:", error);
+    console.error("[customer-auth] account_urls.error", {
+      conversationId,
+      shopDomain,
+      error: error?.message || String(error),
+    });
     return null;
   }
 }

@@ -23,7 +23,12 @@ export function createToolService() {
     if (toolUseResponse.error.type === "auth_required") {
       console.log("Auth required for tool:", toolName);
       await addToolResultToHistory(conversationHistory, toolUseId, toolUseResponse.error.data, conversationId);
-      sendMessage({ type: 'auth_required' });
+      // Send auth URL to the client so it can open a popup and start polling
+      sendMessage({
+        type: 'auth_required',
+        auth_url: toolUseResponse.error.url || null,
+        message: toolUseResponse.error.data || null,
+      });
     } else {
       console.log("Tool use error", toolUseResponse.error);
       await addToolResultToHistory(conversationHistory, toolUseId, toolUseResponse.error.data, conversationId);

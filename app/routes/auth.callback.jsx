@@ -1,3 +1,4 @@
+import process from "node:process";
 import { getCodeVerifier, storeCustomerToken, getCustomerAccountUrls } from "../db.server";
 
 /**
@@ -7,15 +8,30 @@ export async function loader({ request }) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
-  const [conversationId, shopId] = state.split("-");
+  const [conversationId, shopId] = (state || "").split("-");
+
+  console.log("[customer-auth] callback.received", {
+    conversationId,
+    shopId,
+    hasCode: Boolean(code),
+    hasState: Boolean(state),
+    path: url.pathname,
+  });
 
   if (!code) {
+    console.log("[customer-auth] callback.missing_code", { conversationId, shopId });
     return new Response(JSON.stringify({ error: "Authorization code is missing" }), { status: 400 });
   }
 
   try {
     // Exchange code for access token
     const tokenResponse = await exchangeCodeForToken(code, state);
+    console.log("[customer-auth] token_exchange.ok", {
+      conversationId,
+      shopId,
+      expiresIn: tokenResponse?.expires_in ?? null,
+      tokenType: tokenResponse?.token_type ?? null,
+    });
 
     // Store token in database
     try {
@@ -31,8 +47,18 @@ export async function loader({ request }) {
       );
 
       console.log('Stored customer token in database for conversation:', conversationId);
+      console.log("[customer-auth] token_store.ok", {
+        conversationId,
+        shopId,
+        expiresAt: expiresAt.toISOString(),
+      });
     } catch (error) {
       console.error('Failed to store token in database:', error);
+      console.error("[customer-auth] token_store.error", {
+        conversationId,
+        shopId,
+        error: error?.message || String(error),
+      });
       // Continue anyway to not disrupt user flow
     }
 
@@ -80,6 +106,11 @@ export async function loader({ request }) {
   } catch (error) {
     console.error("Error exchanging code for token:", error);
     console.log("shopId", shopId);
+    console.error("[customer-auth] callback.error", {
+      conversationId,
+      shopId,
+      error: error?.message || String(error),
+    });
     return new Response(JSON.stringify({ error: "Failed to obtain access token" }), { status: 500 });
   }
 }
@@ -102,6 +133,7 @@ async function exchangeCodeForToken(code, state) {
   const tokenUrl = await getTokenUrl(conversationId);
 
   if (!tokenUrl) {
+    console.log("[customer-auth] token_exchange.tokenUrl_missing", { conversationId, shopId });
     throw new Error("Token URL not found");
   }
 
@@ -138,6 +170,14 @@ async function exchangeCodeForToken(code, state) {
     formData.append(key, value);
   }
 
+  console.log("[customer-auth] token_exchange.request", {
+    conversationId,
+    shopId,
+    tokenUrl,
+    hasRedirectUri: Boolean(redirectUri),
+    hasCodeVerifier: Boolean(codeVerifier),
+  });
+
   const response = await fetch(tokenUrl, {
     method: "POST",
     headers: {
@@ -150,6 +190,13 @@ async function exchangeCodeForToken(code, state) {
     console.log("Request id", response.headers.get("x-request-id"));
     console.log("conversation_id", conversationId);
     const errorText = await response.text();
+    console.error("[customer-auth] token_exchange.http_error", {
+      conversationId,
+      shopId,
+      status: response.status,
+      requestId: response.headers.get("x-request-id"),
+      body: String(errorText).slice(0, 500),
+    });
     throw new Error(`Token exchange failed: ${response.status} ${errorText}`);
   }
 

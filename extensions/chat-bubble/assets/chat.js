@@ -411,7 +411,7 @@
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
           const unorderedMatch = line.match(/^\s*([-*])\s+(.*)/);
-          const orderedMatch = line.match(/^\s*(\d+)[\.)]\s+(.*)/);
+          const orderedMatch = line.match(/^\s*(\d+)[.)]\s+(.*)/);
 
           if (unorderedMatch) {
             if (currentList !== 'ul') {
@@ -507,7 +507,8 @@
           currentMessageElement = messageElement;
 
           // Process the stream
-          while (true) {
+          // eslint prefers for(;;) over while(true)
+          for (;;) {
             const { value, done } = await reader.read();
             if (done) break;
 
@@ -583,6 +584,20 @@
           case 'auth_required':
             // Save the last user message for resuming after authentication
             sessionStorage.setItem('shopAiLastMessage', userMessage || '');
+            // If server provided a direct auth URL, open the popup immediately.
+            if (data.auth_url) {
+              window.shopAuthUrl = data.auth_url;
+              ShopAIChat.Auth.openAuthPopup(data.auth_url);
+            } else if (data.message && typeof data.message === 'string') {
+              // Fallback: if message contains markdown link, formatting layer may set window.shopAuthUrl.
+              // Show the message so the user can click it.
+              ShopAIChat.Message.add(data.message, 'assistant', messagesContainer);
+              ShopAIChat.UI.scrollToBottom();
+              // If formatting detected an auth link, open it.
+              if (window.shopAuthUrl) {
+                ShopAIChat.Auth.openAuthPopup(window.shopAuthUrl);
+              }
+            }
             break;
 
           case 'product_results':
@@ -595,7 +610,7 @@
             }
             break;
 
-          case 'new_message':
+          case 'new_message': {
             ShopAIChat.Formatting.formatMessageContent(currentMessageElement);
             ShopAIChat.UI.showTypingIndicator();
 
@@ -609,6 +624,7 @@
             // Update the current element reference
             updateCurrentElement(newMessageElement);
             break;
+          }
 
           case 'content_block_complete':
             ShopAIChat.UI.showTypingIndicator();

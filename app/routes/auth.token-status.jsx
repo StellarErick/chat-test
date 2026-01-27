@@ -8,6 +8,10 @@ export async function loader({ request }) {
   // Get conversation ID from query parameter
   const url = new URL(request.url);
   const conversationId = url.searchParams.get("conversation_id");
+  console.log("[customer-auth] token_status.request", {
+    conversationId,
+    origin: request.headers.get("Origin") || null,
+  });
 
   if (!conversationId) {
     return new Response(JSON.stringify({
@@ -24,6 +28,10 @@ export async function loader({ request }) {
     const token = await getCustomerToken(conversationId);
 
     if (token) {
+      console.log("[customer-auth] token_status.authorized", {
+        conversationId,
+        expiresAt: token.expiresAt?.toISOString?.() || null,
+      });
       // Token exists and is valid
       return new Response(JSON.stringify({
         status: "authorized",
@@ -32,6 +40,7 @@ export async function loader({ request }) {
         headers: corsHeaders(request)
       });
     } else {
+      console.log("[customer-auth] token_status.unauthorized", { conversationId });
       // No token found or token expired
       return new Response(JSON.stringify({
         status: "unauthorized"
@@ -41,6 +50,10 @@ export async function loader({ request }) {
     }
   } catch (error) {
     console.error("Error checking token status:", error);
+    console.error("[customer-auth] token_status.error", {
+      conversationId,
+      error: error?.message || String(error),
+    });
     return new Response(JSON.stringify({
       status: "error",
       message: "Failed to check token status"

@@ -37,14 +37,24 @@ class MCPClient {
   async connectToCustomerServer() {
     try {
       console.log(`Connecting to MCP server at ${this.customerMcpEndpoint}`);
+      console.log("[customer-auth] mcp.connectToCustomerServer.start", {
+        conversationId: this.conversationId,
+        shopId: this.shopId,
+        customerMcpEndpoint: this.customerMcpEndpoint,
+      });
 
       if (this.conversationId) {
         const dbToken = await getCustomerToken(this.conversationId);
 
         if (dbToken && dbToken.accessToken) {
           this.customerAccessToken = dbToken.accessToken;
+          console.log("[customer-auth] token.present", {
+            conversationId: this.conversationId,
+            expiresAt: dbToken.expiresAt?.toISOString?.() || null,
+          });
         } else {
           console.log("No token in database for conversation:", this.conversationId);
+          console.log("[customer-auth] token.missing", { conversationId: this.conversationId });
         }
       }
 
@@ -69,9 +79,18 @@ class MCPClient {
       this.customerTools = customerTools;
       this.tools = [...this.tools, ...customerTools];
 
+      console.log("[customer-auth] mcp.connectToCustomerServer.ok", {
+        conversationId: this.conversationId,
+        toolsCount: customerTools.length,
+        authed: Boolean(this.customerAccessToken),
+      });
       return customerTools;
     } catch (e) {
       console.error("Failed to connect to MCP server: ", e);
+      console.error("[customer-auth] mcp.connectToCustomerServer.error", {
+        conversationId: this.conversationId,
+        error: e?.message || String(e),
+      });
       throw e;
     }
   }
@@ -174,6 +193,10 @@ class MCPClient {
   async callCustomerTool(toolName, toolArgs) {
     try {
       console.log("Calling customer tool", toolName, toolArgs);
+      console.log("[customer-auth] mcp.callCustomerTool.start", {
+        conversationId: this.conversationId,
+        toolName,
+      });
       // First try to get a token from the database for this conversation
       let accessToken = this.customerAccessToken;
 
@@ -185,6 +208,7 @@ class MCPClient {
           this.customerAccessToken = accessToken; // Store it for later use
         } else {
           console.log("No token in database for conversation:", this.conversationId);
+          console.log("[customer-auth] token.missing", { conversationId: this.conversationId });
         }
       }
 
@@ -209,15 +233,31 @@ class MCPClient {
         // Handle 401 specifically to trigger authentication
         if (error.status === 401) {
           console.log("Unauthorized, generating authorization URL for customer");
+          console.log("[customer-auth] mcp.unauthorized", {
+            conversationId: this.conversationId,
+            toolName,
+            customerMcpEndpoint: this.customerMcpEndpoint,
+          });
 
           // Generate auth URL
-          const authResponse = await generateAuthUrl(this.conversationId, this.shopId);
+          let authResponse;
+          try {
+            authResponse = await generateAuthUrl(this.conversationId, this.shopId);
+          } catch (e) {
+            console.error("[customer-auth] generateAuthUrl.error", {
+              conversationId: this.conversationId,
+              toolName,
+              error: e?.message || String(e),
+            });
+            throw e;
+          }
 
           // Instead of retrying, return the auth URL for the front-end
           return {
             error: {
               type: "auth_required",
-              data: `You need to authorize the app to access your customer data. [Click here to authorize](${authResponse.url})`
+              data: `You need to authorize the app to access your customer data. [Click here to authorize](${authResponse.url})`,
+              url: authResponse.url,
             }
           };
         }
@@ -227,6 +267,11 @@ class MCPClient {
       }
     } catch (error) {
       console.error(`Error calling tool ${toolName}:`, error);
+      console.error("[customer-auth] mcp.callCustomerTool.error", {
+        conversationId: this.conversationId,
+        toolName,
+        error: error?.message || String(error),
+      });
       return {
         error: {
           type: "internal_error",

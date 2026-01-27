@@ -1,6 +1,18 @@
 /**
  * Authentication service for handling OAuth and PKCE flows
  */
+import { webcrypto as nodeCrypto } from "node:crypto";
+
+function authLog(message, meta) {
+  // One-line logs are easiest to scan in Fly logs
+  // eslint-disable-next-line no-console
+  console.log(`[customer-auth] ${message}`, meta || "");
+}
+
+function authErr(message, error, meta) {
+  // eslint-disable-next-line no-console
+  console.error(`[customer-auth] ${message}`, meta || "", error);
+}
 
 /**
  * Generate authorization URL for the customer
@@ -15,11 +27,53 @@ export async function generateAuthUrl(conversationId, shopId) {
   const scope = "customer-account-mcp-api:full";
   const responseType = "code";
 
-  // Use the actual app URL for redirect
-  const redirectUri = process.env.REDIRECT_URL;
+  // Redirect URI must be a fully qualified URL and must match the value
+  // configured in Shopify customer_authentication redirect URIs.
+  // We prefer constructing it from SHOPIFY_APP_URL to avoid misconfigured REDIRECT_URL.
+  const appUrl = process.env.SHOPIFY_APP_URL
+    ? process.env.SHOPIFY_APP_URL.replace(/\/$/, "")
+    : "";
+
+  let redirectUri = appUrl ? `${appUrl}/auth/callback` : undefined;
+
+  if (process.env.REDIRECT_URL) {
+    try {
+      const parsed = new URL(process.env.REDIRECT_URL);
+      // If REDIRECT_URL's host doesn't match our app host, it's likely misconfigured.
+      // Example of bad value seen in logs: https://chat-test-winter-log-808/auth/callback
+      // (missing .fly.dev)
+      if (appUrl) {
+        const appHost = new URL(appUrl).host;
+        if (parsed.host === appHost) {
+          redirectUri = parsed.toString();
+        } else {
+          authLog("redirectUri.override_ignored_host_mismatch", {
+            conversationId,
+            envRedirectUrl: process.env.REDIRECT_URL,
+            appUrl,
+          });
+        }
+      } else {
+        redirectUri = parsed.toString();
+      }
+    } catch {
+      authLog("redirectUri.override_ignored_invalid", {
+        conversationId,
+        envRedirectUrl: process.env.REDIRECT_URL,
+      });
+    }
+  }
 
   // Include the conversation ID and shop ID in the state parameter for tracking
   const state = `${conversationId}-${shopId}`;
+
+  authLog("generateAuthUrl.start", {
+    conversationId,
+    shopId,
+    state,
+    hasClientId: Boolean(clientId),
+    redirectUri,
+  });
 
   // Generate code verifier and challenge
   const verifier = generateCodeVerifier();
@@ -28,8 +82,9 @@ export async function generateAuthUrl(conversationId, shopId) {
   // Store the code verifier in the database
   try {
     await storeCodeVerifier(state, verifier);
+    authLog("pkce.storeCodeVerifier.ok", { conversationId, state });
   } catch (error) {
-    console.error('Failed to store code verifier:', error);
+    authErr("pkce.storeCodeVerifier.error", error, { conversationId, state });
   }
 
   // Set code_challenge and code_challenge_method parameters
@@ -37,12 +92,21 @@ export async function generateAuthUrl(conversationId, shopId) {
   const baseAuthUrl = await getBaseAuthUrl(conversationId);
 
   if (!baseAuthUrl) {
+    authLog("getBaseAuthUrl.missing", { conversationId });
     throw new Error('Base auth URL not found');
   }
 
+  authLog("getBaseAuthUrl.ok", { conversationId, baseAuthUrl });
 
   // Construct the authorization URL with hardcoded shop ID
   const authUrl = `${baseAuthUrl}?client_id=${clientId}&scope=${encodeURIComponent(scope)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=${responseType}&state=${state}&code_challenge=${challenge}&code_challenge_method=${codeChallengeMethod}`;
+
+  // Don't log the full authUrl (contains code_challenge); log only safe bits
+  authLog("generateAuthUrl.ok", {
+    conversationId,
+    state,
+    codeChallengeMethod,
+  });
 
   return {
     url: authUrl,
@@ -68,7 +132,7 @@ async function getBaseAuthUrl(conversationId) {
  */
 export function generateCodeVerifier() {
   const array = new Uint8Array(32);
-  crypto.getRandomValues(array);
+  nodeCrypto.getRandomValues(array);
   const randomString = convertBufferToString(array);
   return base64UrlEncode(randomString);
 }
@@ -81,7 +145,7 @@ export function generateCodeVerifier() {
 export async function generateCodeChallenge(verifier) {
   const encoder = new TextEncoder();
   const data = encoder.encode(verifier);
-  const digestOp = await crypto.subtle.digest('SHA-256', data);
+  const digestOp = await nodeCrypto.subtle.digest('SHA-256', data);
   const hash = convertBufferToString(digestOp);
   return base64UrlEncode(hash);
 }
@@ -103,8 +167,8 @@ function convertBufferToString(buffer) {
  * @returns {string} - The encoded string
  */
 function base64UrlEncode(str) {
-  // Convert string to base64
-  let base64 = btoa(str);
+  // Convert binary string to base64 using Buffer (works on Node 18+)
+  let base64 = Buffer.from(str, "binary").toString("base64");
 
   // Make base64 URL-safe by replacing characters
   base64 = base64.replace(/\+/g, "-")
