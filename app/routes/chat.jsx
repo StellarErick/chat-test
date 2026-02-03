@@ -8,6 +8,49 @@ import AppConfig from "../services/config.server";
 import { createSseStream } from "../services/streaming.server";
 import { createClaudeService } from "../services/claude.server";
 import { createToolService } from "../services/tool.server";
+import { getDeliveryEstimateForOrder } from "../services/delivery-estimate.server";
+
+const CUSTOM_TOOLS = [
+  {
+    name: "get_delivery_estimate_for_order",
+    description:
+      "Estimate delivery window for a given order. Use this when user asks 'when will my order be delivered?'. Provide order_id, and line_items if available (sku/title/quantity). Returns a delivery window (mock for now).",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        order_id: { type: "string", description: "Shopify order ID (or external order reference)." },
+        line_items: {
+          type: "array",
+          description: "Optional: line items from order (sku/title/quantity).",
+          items: {
+            type: "object",
+            additionalProperties: true,
+            properties: {
+              sku: { type: "string" },
+              title: { type: "string" },
+              quantity: { type: "integer" },
+            },
+          },
+        },
+        destination: {
+          type: "object",
+          description: "Optional: destination details if known.",
+          additionalProperties: true,
+          properties: {
+            country_code: { type: "string" },
+            postal_code: { type: "string" },
+          },
+        },
+        base_date: {
+          type: "string",
+          description: "Optional ISO date-time used as start for estimate (defaults to now).",
+        },
+      },
+      required: ["order_id"],
+    },
+  },
+];
 
 
 /**
@@ -154,107 +197,125 @@ async function handleChatSession({
     mcpApiUrl,
   );
 
+  // Send conversation ID to client
+  stream.sendMessage({ type: 'id', conversation_id: conversationId });
+
+  // Connect to MCP servers and get available tools
+  let storefrontMcpTools = [], customerMcpTools = [];
+
   try {
-    // Send conversation ID to client
-    stream.sendMessage({ type: 'id', conversation_id: conversationId });
+    storefrontMcpTools = await mcpClient.connectToStorefrontServer();
+    customerMcpTools = await mcpClient.connectToCustomerServer();
 
-    // Connect to MCP servers and get available tools
-    let storefrontMcpTools = [], customerMcpTools = [];
+    console.log(`Connected to MCP with ${storefrontMcpTools.length} tools`);
+    console.log(`Connected to customer MCP with ${customerMcpTools.length} tools`);
+  } catch (error) {
+    console.warn('Failed to connect to MCP servers, continuing without tools:', error.message);
+  }
 
+  const allToolsForClaude = [...CUSTOM_TOOLS, ...(mcpClient.tools || [])];
+
+  // Prepare conversation state
+  let conversationHistory = [];
+  let productsToDisplay = [];
+
+  // Save user message to the database
+  await saveMessage(conversationId, 'user', userMessage);
+
+  // Fetch all messages from the database for this conversation
+  const dbMessages = await getConversationHistory(conversationId);
+
+  // Format messages for Claude API
+  conversationHistory = dbMessages.map(dbMessage => {
+    let content;
     try {
-      storefrontMcpTools = await mcpClient.connectToStorefrontServer();
-      customerMcpTools = await mcpClient.connectToCustomerServer();
-
-      console.log(`Connected to MCP with ${storefrontMcpTools.length} tools`);
-      console.log(`Connected to customer MCP with ${customerMcpTools.length} tools`);
-    } catch (error) {
-      console.warn('Failed to connect to MCP servers, continuing without tools:', error.message);
+      content = JSON.parse(dbMessage.content);
+    } catch (e) {
+      content = dbMessage.content;
     }
+    return {
+      role: dbMessage.role,
+      content
+    };
+  });
 
-    // Prepare conversation state
-    let conversationHistory = [];
-    let productsToDisplay = [];
+  // Execute the conversation stream
+  let finalMessage = { role: 'user', content: userMessage };
 
-    // Save user message to the database
-    await saveMessage(conversationId, 'user', userMessage);
-
-    // Fetch all messages from the database for this conversation
-    const dbMessages = await getConversationHistory(conversationId);
-
-    // Format messages for Claude API
-    conversationHistory = dbMessages.map(dbMessage => {
-      let content;
-      try {
-        content = JSON.parse(dbMessage.content);
-      } catch (e) {
-        content = dbMessage.content;
-      }
-      return {
-        role: dbMessage.role,
-        content
-      };
-    });
-
-    // Execute the conversation stream
-    let finalMessage = { role: 'user', content: userMessage };
-
-    while (finalMessage.stop_reason !== "end_turn") {
-      finalMessage = await claudeService.streamConversation(
-        {
-          messages: conversationHistory,
-          promptType,
-          tools: mcpClient.tools,
-          conversationId
+  while (finalMessage.stop_reason !== "end_turn") {
+    finalMessage = await claudeService.streamConversation(
+      {
+        messages: conversationHistory,
+        promptType,
+        tools: allToolsForClaude,
+        conversationId
+      },
+      {
+        // Handle text chunks
+        onText: (textDelta) => {
+          stream.sendMessage({
+            type: 'chunk',
+            chunk: textDelta
+          });
         },
-        {
-          // Handle text chunks
-          onText: (textDelta) => {
-            stream.sendMessage({
-              type: 'chunk',
-              chunk: textDelta
-            });
-          },
 
-          // Handle complete messages
-          onMessage: (message) => {
-            conversationHistory.push({
-              role: message.role,
-              content: message.content
+        // Handle complete messages
+        onMessage: (message) => {
+          conversationHistory.push({
+            role: message.role,
+            content: message.content
+          });
+
+          saveMessage(conversationId, message.role, JSON.stringify(message.content))
+            .catch((error) => {
+              console.error("Error saving message to database:", error);
             });
 
-            saveMessage(conversationId, message.role, JSON.stringify(message.content))
-              .catch((error) => {
-                console.error("Error saving message to database:", error);
-              });
+          // Send a completion message
+          stream.sendMessage({ type: 'message_complete' });
+        },
 
-            // Send a completion message
-            stream.sendMessage({ type: 'message_complete' });
-          },
+        // Handle tool use requests
+        onToolUse: async (content) => {
+          const toolName = content.name;
+          const toolArgs = content.input;
+          const toolUseId = content.id;
 
-          // Handle tool use requests
-          onToolUse: async (content) => {
-            const toolName = content.name;
-            const toolArgs = content.input;
-            const toolUseId = content.id;
+          const toolUseMessage = `Calling tool: ${toolName} with arguments: ${JSON.stringify(toolArgs)}`;
 
-            const toolUseMessage = `Calling tool: ${toolName} with arguments: ${JSON.stringify(toolArgs)}`;
+          stream.sendMessage({
+            type: 'tool_use',
+            tool_use_message: toolUseMessage
+          });
 
-            stream.sendMessage({
-              type: 'tool_use',
-              tool_use_message: toolUseMessage
-            });
+          // Handle local tools first, otherwise delegate to MCP.
+          let toolUseResponse;
+          if (toolName === "get_delivery_estimate_for_order") {
+            const estimate = await getDeliveryEstimateForOrder(toolArgs);
+            toolUseResponse = {
+              content: JSON.stringify(estimate),
+            };
+          } else {
+            toolUseResponse = await mcpClient.callTool(toolName, toolArgs);
+          }
 
-            // Call the tool
-            const toolUseResponse = await mcpClient.callTool(toolName, toolArgs);
-
-            // Handle tool response based on success/error
-            if (toolUseResponse.error) {
-              await toolService.handleToolError(
-                toolUseResponse,
-                toolName,
-                toolUseId,
+          // Handle tool response based on success/error
+          if (toolUseResponse.error) {
+            await toolService.handleToolError(
+              toolUseResponse,
+              toolName,
+              toolUseId,
+              conversationHistory,
+              stream.sendMessage,
+              conversationId
+            );
+          } else {
+            // Normalize our local-tool response to the same shape handleToolSuccess expects.
+            if (toolName === "get_delivery_estimate_for_order") {
+              await toolService.addToolResultToHistory(
                 conversationHistory,
-                stream.sendMessage,
+                toolUseId,
+                toolUseResponse.content,
                 conversationId
               );
             } else {
@@ -267,37 +328,34 @@ async function handleChatSession({
                 conversationId
               );
             }
+          }
 
-            // Signal new message to client
-            stream.sendMessage({ type: 'new_message' });
-          },
+          // Signal new message to client
+          stream.sendMessage({ type: 'new_message' });
+        },
 
-          // Handle content block completion
-          onContentBlock: (contentBlock) => {
-            if (contentBlock.type === 'text') {
-              stream.sendMessage({
-                type: 'content_block_complete',
-                content_block: contentBlock
-              });
-            }
+        // Handle content block completion
+        onContentBlock: (contentBlock) => {
+          if (contentBlock.type === 'text') {
+            stream.sendMessage({
+              type: 'content_block_complete',
+              content_block: contentBlock
+            });
           }
         }
-      );
-    }
+      }
+    );
+  }
 
-    // Signal end of turn
-    stream.sendMessage({ type: 'end_turn' });
+  // Signal end of turn
+  stream.sendMessage({ type: 'end_turn' });
 
-    // Send product results if available
-    if (productsToDisplay.length > 0) {
-      stream.sendMessage({
-        type: 'product_results',
-        products: productsToDisplay
-      });
-    }
-  } catch (error) {
-    // The streaming handler takes care of error handling
-    throw error;
+  // Send product results if available
+  if (productsToDisplay.length > 0) {
+    stream.sendMessage({
+      type: 'product_results',
+      products: productsToDisplay
+    });
   }
 }
 
